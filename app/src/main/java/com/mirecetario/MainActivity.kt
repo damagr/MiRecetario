@@ -1,49 +1,77 @@
 package com.mirecetario
 
 import android.content.Intent
-import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +80,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
 
 class MainActivity : ComponentActivity() {
     private val viewModel: RecipeViewModel by viewModels()
@@ -75,33 +109,41 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
-    /** Recibe el enlace o el texto de "Compartir → MiRecetario". */
+    /** Recibe el enlace, el texto o las capturas de "Compartir → MiRecetario". */
     private fun handleShare(intent: Intent) {
-        if (intent.action == Intent.ACTION_SEND) {
+        if (intent.type?.startsWith("image/") == true) {
+            val images = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            } else {
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            }
+            if (images.isNotEmpty()) viewModel.importScreenshots(images)
+        } else if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let(viewModel::import)
         }
     }
 }
 
+/** Iconos de la barra de estado oscuros o claros, según el color que tengan detrás. */
 @Composable
-private fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+private fun StatusBarIcons(dark: Boolean) {
+    val activity = LocalActivity.current ?: return
+    SideEffect {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightStatusBars = dark
     }
-    MaterialTheme(colorScheme = colors, content = content)
 }
 
 @Composable
 private fun App(vm: RecipeViewModel) {
     val recipes by vm.recipes.collectAsState()
+    val folders = recipes.orEmpty().map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
 
     when (val screen = vm.screen) {
         Screen.List -> ListScreen(
             recipes,
+            folders,
+            vm.folder?.takeIf { it in folders },
+            onFolder = { vm.folder = it },
             vm.updateState,
             onOpen = { vm.screen = Screen.Detail(it) },
             onAdd = { vm.importState = ImportState() },
@@ -110,6 +152,8 @@ private fun App(vm: RecipeViewModel) {
         is Screen.Detail -> recipes?.find { it.id == screen.id }?.let { recipe ->
             DetailScreen(
                 recipe,
+                folders,
+                onFolder = { vm.save(recipe.copy(folder = it)) },
                 onBack = { vm.screen = Screen.List },
                 onEdit = { vm.screen = Screen.Edit(recipe) },
                 onDelete = { vm.delete(recipe) },
@@ -117,6 +161,7 @@ private fun App(vm: RecipeViewModel) {
         }
         is Screen.Edit -> EditScreen(
             screen.draft,
+            folders,
             onChange = { vm.screen = Screen.Edit(it) },
             onCancel = { vm.screen = if (screen.draft.id == 0L) Screen.List else Screen.Detail(screen.draft.id) },
             onSave = { vm.save(screen.draft) },
@@ -128,46 +173,171 @@ private fun App(vm: RecipeViewModel) {
             state,
             onInput = { vm.importState = state.copy(input = it) },
             onImport = { vm.import(state.input) },
+            onImages = vm::importScreenshots,
             onDismiss = { vm.importState = null },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ListScreen(
     recipes: List<Recipe>?,
+    folders: List<String>,
+    folder: String?,
+    onFolder: (String?) -> Unit,
     updateState: UpdateState?,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
     onUpdate: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    val headerVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    StatusBarIcons(dark = !headerVisible && !isSystemInDarkTheme())
+
     Scaffold(
-        topBar = { TopAppBar(title = { Text("MiRecetario") }) },
-        floatingActionButton = { ExtendedFloatingActionButton(onClick = onAdd) { Text("Añadir receta") } },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                text = { Text("Añadir receta") },
+                icon = { Icon(painterResource(R.drawable.ic_add), "Añadir receta") },
+                onClick = onAdd,
+                containerColor = Yolk,
+                contentColor = Aubergine,
+            )
+        },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = listState,
+            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 96.dp),
+        ) {
+            item { ListHeader(recipes?.size ?: 0) }
             if (updateState != null) item { UpdateCard(updateState, onUpdate) }
-            if (recipes?.isEmpty() == true) item {
-                Text(
-                    "Aún no tienes recetas. Pulsa «Añadir receta» y pega un enlace, o usa Compartir → MiRecetario desde el navegador.",
-                    Modifier.padding(24.dp),
+            if (recipes?.isEmpty() == true) item { EmptyList() }
+            if (folders.isNotEmpty()) item {
+                LazyRow(
+                    Modifier.padding(top = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item { FolderChip("Todas", folder == null) { onFolder(null) } }
+                    items(folders) { FolderChip(it, folder == it) { onFolder(it) } }
+                }
+            }
+            items(recipes.orEmpty().filter { folder == null || it.folder == folder }, key = { it.id }) { RecipeCard(it) { onOpen(it.id) } }
+        }
+        if (!headerVisible) {
+            Spacer(
+                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(MaterialTheme.colorScheme.background),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListHeader(count: Int) {
+    Box(Modifier.fillMaxWidth().clipToBounds().background(Tomato)) {
+        // El huevo del logo, grande y cortado por el borde.
+        Image(
+            painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd, unbounded = true)
+                .offset(x = 115.dp, y = 70.dp).size(320.dp).rotate(14f),
+        )
+        Column(Modifier.statusBarsPadding().padding(start = 20.dp, top = 72.dp, bottom = 28.dp)) {
+            Text("Mi\nRecetario", color = EggWhite, style = MaterialTheme.typography.displayMedium)
+            Text(
+                when (count) {
+                    0 -> "Tu cocina, en un sitio"
+                    1 -> "1 receta guardada"
+                    else -> "$count recetas guardadas"
+                },
+                Modifier.padding(top = 8.dp),
+                color = EggWhite,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderChip(name: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected, onClick, { Text(name) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    )
+}
+
+private val SUGGESTED_FOLDERS = listOf("Comidas", "Cenas", "Desayunos", "Postres")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FolderDialog(current: String, folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var newFolder by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Carpeta") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FolderChip("Sin carpeta", current.isEmpty()) { onPick("") }
+                    (folders + SUGGESTED_FOLDERS).distinct().forEach { FolderChip(it, it == current) { onPick(it) } }
+                }
+                OutlinedTextField(
+                    newFolder, { newFolder = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Nueva carpeta") }, singleLine = true,
                 )
             }
-            items(recipes.orEmpty(), key = { it.id }) { recipe ->
-                ListItem(
-                    supportingContent = { Text("${recipe.ingredients.lines().count { it.isNotBlank() }} ingredientes") },
-                    modifier = Modifier.clickable { onOpen(recipe.id) },
-                ) { Text(recipe.title) }
-                HorizontalDivider()
-            }
+        },
+        confirmButton = { TextButton({ onPick(newFolder.trim()) }, enabled = newFolder.isNotBlank()) { Text("Crear") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun EmptyList() {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Guarda la primera", style = MaterialTheme.typography.headlineSmall)
+        Text("En el navegador, abre una receta y pulsa Compartir → MiRecetario. No hace falta copiar nada.")
+        Text("También puedes pulsar «Añadir receta» y pegar un enlace o el texto de una publicación.")
+    }
+}
+
+private fun count(number: Int, noun: String) = if (number == 1) "1 $noun" else "$number ${noun}s"
+
+@Composable
+private fun RecipeCard(recipe: Recipe, onClick: () -> Unit) {
+    val swatch = swatchOf(recipe)
+    val ingredients = recipe.ingredients.lines().count { it.isNotBlank() }
+    val steps = recipe.steps.lines().count { it.isNotBlank() }
+    Surface(
+        onClick,
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = swatch.background,
+        contentColor = swatch.content,
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Text(
+                recipe.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOfNotNull(recipe.folder.takeIf { it.isNotEmpty() }, count(ingredients, "ingrediente"), count(steps, "paso").takeIf { steps > 0 }).joinToString(" · "),
+                Modifier.padding(top = 20.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
 
 @Composable
 private fun UpdateCard(state: UpdateState, onUpdate: () -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(16.dp)) {
+    Card(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (state.failed) "No se ha podido descargar la actualización." else "Versión ${state.update.version} disponible",
@@ -182,42 +352,80 @@ private fun UpdateCard(state: UpdateState, onUpdate: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailScreen(recipe: Recipe, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun DetailScreen(
+    recipe: Recipe,
+    folders: List<String>,
+    onFolder: (String) -> Unit,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var pickFolder by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
+    val swatch = swatchOf(recipe)
     BackHandler(onBack = onBack)
+    StatusBarIcons(dark = swatch.content == Aubergine)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = { TextButton(onBack) { Text("Volver") } },
-                actions = {
-                    if (recipe.url.isNotEmpty()) TextButton({ uriHandler.openUri(recipe.url) }) { Text("Ver web") }
-                    TextButton(onEdit) { Text("Editar") }
-                    TextButton({ confirmDelete = true }) { Text("Eliminar") }
-                },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(
-                recipe.title,
-                Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (recipe.servings.isNotEmpty()) Text(recipe.servings, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            PrimaryTabRow(selectedTabIndex = tab) {
-                Tab(tab == 0, { tab = 0 }, text = { Text("Receta") })
-                Tab(tab == 1, { tab = 1 }, text = { Text("Ingredientes") })
+    Surface(Modifier.fillMaxSize()) {
+        Column {
+            Surface(color = swatch.background, contentColor = swatch.content) {
+                Column(Modifier.statusBarsPadding()) {
+                    Row(Modifier.fillMaxWidth().padding(4.dp)) {
+                        ActionIcon(R.drawable.ic_back, "Volver", onBack)
+                        Spacer(Modifier.weight(1f))
+                        if (recipe.url.isNotEmpty()) {
+                            ActionIcon(R.drawable.ic_web, "Ver la web original") { uriHandler.openUri(recipe.url) }
+                        }
+                        ActionIcon(R.drawable.ic_edit, "Editar", onEdit)
+                        ActionIcon(R.drawable.ic_delete, "Eliminar") { confirmDelete = true }
+                    }
+                    Text(
+                        recipe.title,
+                        Modifier.clickable(onClickLabel = "Editar", onClick = onEdit).padding(horizontal = 20.dp),
+                        style = MaterialTheme.typography.headlineMedium,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (recipe.servings.isNotEmpty()) {
+                        Text(recipe.servings, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+                    }
+                    TextButton(
+                        { pickFolder = true },
+                        Modifier.padding(horizontal = 8.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = swatch.content),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_folder), null, Modifier.padding(end = 8.dp))
+                        Text(recipe.folder.ifEmpty { "Añadir a una carpeta" })
+                    }
+                    PrimaryTabRow(
+                        selectedTabIndex = tab,
+                        containerColor = swatch.background,
+                        contentColor = swatch.content,
+                        indicator = {
+                            TabRowDefaults.PrimaryIndicator(
+                                Modifier.tabIndicatorOffset(tab, matchContentSize = true),
+                                width = Dp.Unspecified,
+                                height = 4.dp,
+                                color = swatch.content,
+                            )
+                        },
+                        divider = {},
+                    ) {
+                        listOf("Receta", "Ingredientes").forEachIndexed { index, name ->
+                            Tab(tab == index, { tab = index }, text = { Text(name) }, unselectedContentColor = swatch.content)
+                        }
+                    }
+                }
             }
             if (tab == 0) StepList(recipe) else IngredientList(recipe)
         }
     }
 
+    if (pickFolder) {
+        FolderDialog(recipe.folder, folders, onPick = { pickFolder = false; onFolder(it) }, onDismiss = { pickFolder = false })
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -230,14 +438,32 @@ private fun DetailScreen(recipe: Recipe, onBack: () -> Unit, onEdit: () -> Unit,
 }
 
 @Composable
+private fun ActionIcon(icon: Int, description: String, onClick: () -> Unit) {
+    IconButton(onClick) { Icon(painterResource(icon), description) }
+}
+
+@Composable
+private fun listPadding() = PaddingValues(
+    start = 20.dp,
+    end = 20.dp,
+    top = 20.dp,
+    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+)
+
+@Composable
 private fun StepList(recipe: Recipe) {
     val steps = recipe.steps.lines().filter { it.isNotBlank() }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (steps.isEmpty()) item { Text("Esta receta no tiene pasos guardados.") }
+    LazyColumn(contentPadding = listPadding(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        if (steps.isEmpty()) item { Text("Esta receta no tiene pasos guardados. Puedes añadirlos con el lápiz de arriba.") }
         itemsIndexed(steps) { index, step ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${index + 1}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text(step)
+            Row {
+                Text(
+                    "${index + 1}",
+                    Modifier.widthIn(min = 48.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Text(step, Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -245,14 +471,17 @@ private fun StepList(recipe: Recipe) {
 
 @Composable
 private fun IngredientList(recipe: Recipe) {
-    LazyColumn {
+    LazyColumn(contentPadding = listPadding()) {
         items(recipe.ingredients.lines().filter { it.isNotBlank() }.map(::parseIngredient)) { ingredient ->
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(ingredient.name, Modifier.weight(2f))
-                Text(ingredient.quantity, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(ingredient.name.replaceFirstChar { it.uppercase() }, Modifier.weight(5f))
+                Text(
+                    ingredient.quantity,
+                    Modifier.weight(4f),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    textAlign = TextAlign.End,
+                )
             }
             HorizontalDivider()
         }
@@ -261,8 +490,16 @@ private fun IngredientList(recipe: Recipe) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditScreen(draft: Recipe, onChange: (Recipe) -> Unit, onCancel: () -> Unit, onSave: () -> Unit) {
+private fun EditScreen(
+    draft: Recipe,
+    folders: List<String>,
+    onChange: (Recipe) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
+    var pickFolder by remember { mutableStateOf(false) }
     BackHandler(onBack = onCancel)
+    StatusBarIcons(dark = !isSystemInDarkTheme())
     Scaffold(
         topBar = {
             TopAppBar(
@@ -280,6 +517,10 @@ private fun EditScreen(draft: Recipe, onChange: (Recipe) -> Unit, onCancel: () -
         ) {
             val width = Modifier.fillMaxWidth()
             OutlinedTextField(draft.title, { onChange(draft.copy(title = it)) }, width, label = { Text("Título") })
+            OutlinedButton({ pickFolder = true }) {
+                Icon(painterResource(R.drawable.ic_folder), null, Modifier.padding(end = 8.dp))
+                Text(draft.folder.ifEmpty { "Añadir a una carpeta" })
+            }
             OutlinedTextField(draft.servings, { onChange(draft.copy(servings = it)) }, width, label = { Text("Raciones") })
             OutlinedTextField(
                 draft.ingredients, { onChange(draft.copy(ingredients = it)) }, width,
@@ -291,23 +532,45 @@ private fun EditScreen(draft: Recipe, onChange: (Recipe) -> Unit, onCancel: () -
             )
         }
     }
+    if (pickFolder) {
+        FolderDialog(
+            draft.folder, folders,
+            onPick = { pickFolder = false; onChange(draft.copy(folder = it)) },
+            onDismiss = { pickFolder = false },
+        )
+    }
 }
 
 @Composable
-private fun ImportDialog(state: ImportState, onInput: (String) -> Unit, onImport: () -> Unit, onDismiss: () -> Unit) {
+private fun ImportDialog(
+    state: ImportState,
+    onInput: (String) -> Unit,
+    onImport: () -> Unit,
+    onImages: (List<Uri>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
+        if (it.isNotEmpty()) onImages(it)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Añadir receta") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (state.message.isNotEmpty()) Text(state.message)
+                Text(state.message.ifEmpty { "Consejo: desde el navegador puedes usar Compartir → MiRecetario sin copiar el enlace." })
                 OutlinedTextField(
                     state.input, onInput, Modifier.fillMaxWidth(),
                     enabled = !state.loading,
                     label = { Text(if (state.url.isEmpty()) "Enlace o texto de la receta" else "Texto de la receta") },
                     maxLines = 8,
                 )
-                if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    OutlinedButton({ picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text("Leer de capturas")
+                    }
+                }
             }
         },
         confirmButton = {

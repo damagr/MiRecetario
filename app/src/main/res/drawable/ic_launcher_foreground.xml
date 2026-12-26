@@ -1,11 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Olla con tapa -->
+<!-- Huevo frito con forma de marcapáginas: una receta guardada -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <group
+        android:translateX="3"
+        android:translateY="3">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M50,34h8v5h-8z M34,41h40v5h-40z M27,50h54v6h-5v12a6,6 0,0 1,-6 6h-32a6,6 0,0 1,-6 -6v-12h-5z" />
+        android:fillColor="#A81E0A"
+        android:pathData="M40,28C46,25 52,30 58,27C65,24 75,28 74,37C73,44 77,49 75,57C73,64 76,72 74,78C73,82 69,82 66,79L57,71C55,69 53,69 51,71L42,79C39,82 35,82 34,78C32,71 36,65 34,58C32,51 35,45 33,38C32,32 35,29 40,28Z" />
+    </group>
+    <path
+        android:fillColor="#FFF9F0"
+        android:pathData="M40,28C46,25 52,30 58,27C65,24 75,28 74,37C73,44 77,49 75,57C73,64 76,72 74,78C73,82 69,82 66,79L57,71C55,69 53,69 51,71L42,79C39,82 35,82 34,78C32,71 36,65 34,58C32,51 35,45 33,38C32,32 35,29 40,28Z" />
+    <path
+        android:fillColor="#F28A00"
+        android:pathData="M42,47a12,12 0,1 0,24 0a12,12 0,1 0,-24 0Z" />
+    <path
+        android:fillColor="#FFB81C"
+        android:pathData="M42,46a11,11 0,1 0,22 0a11,11 0,1 0,-22 0Z" />
+    <path
+        android:fillColor="#FFE9A8"
+        android:pathData="M46,43C47,40 50,38 53,38.5C54.5,38.8 54.3,40.6 52.8,40.8C50.8,41.1 49.3,42.2 48.6,44C48,45.5 45.6,44.8 46,43Z" />
 </vector>

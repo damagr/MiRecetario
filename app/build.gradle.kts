@@ -5,7 +5,7 @@ plugins {
 }
 
 // Para publicar una versión nueva basta con subir este número (X.Y.Z) y hacer push a main.
-val appVersion = "1.1.0"
+val appVersion = "1.2.0"
 
 android {
     namespace = "com.mirecetario"
@@ -34,6 +34,11 @@ android {
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
 
+    // Los móviles son ARM; las versiones x86 del lector de texto solo engordan el APK.
+    buildTypes.getByName("release") {
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -48,6 +53,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("org.jsoup:jsoup:1.24.1")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
     // Android trae org.json, pero en los tests de escritorio hay que añadirlo.

@@ -1,6 +1,6 @@
 # MiRecetario
 
-App Android para guardar recetas a partir de un enlace o de un texto pegado, con los ingredientes y sus cantidades aparte. Funciona sin IA ni servidores; solo necesita internet al importar.
+App Android para guardar recetas a partir de un enlace, un texto pegado o capturas de pantalla, con los ingredientes y sus cantidades aparte. Funciona sin IA ni servidores; solo necesita internet al importar.
 
 ## Publicar una versión
 
@@ -16,3 +16,7 @@ La app comprueba al abrirse si hay una release nueva y permite instalarla desde 
 ```
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Tipografías
+
+Caprasimo y Figtree, con licencia SIL OFL (ver `licenses/`).

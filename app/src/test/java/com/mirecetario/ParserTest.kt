@@ -69,6 +69,22 @@ class ParserTest {
     }
 
     @Test
+    fun completaDatosEstructuradosPobresConLaPagina() {
+        val recipe = html(
+            """<script type="application/ld+json">{"@type":"Recipe","name":"Tarta","recipeYield":"4",
+            "recipeIngredient":["Galletas","mantequilla"],
+            "recipeInstructions":[{"@type":"HowToStep","text":"Esta receta no tiene aun los pasos."}]}</script>
+            <h2>Ingredientes&nbsp;</h2><ul><li>1 paquete de galletas</li><li>100 gramos de mantequilla</li></ul>
+            <h2>Cómo hacer la tarta</h2><p>1.- Trituramos las galletas hasta hacerlas polvo.</p><figure></figure>
+            <p>2.- Mezclamos con la mantequilla y enfriamos.</p><div><p>Autor</p></div>""",
+        )!!
+        assertEquals("Tarta", recipe.title)
+        assertEquals("4 raciones", recipe.servings)
+        assertEquals("1 paquete de galletas\n100 gramos de mantequilla", recipe.ingredients)
+        assertEquals("Trituramos las galletas hasta hacerlas polvo.\nMezclamos con la mantequilla y enfriamos.", recipe.steps)
+    }
+
+    @Test
     fun paginaSinReceta() = assertNull(html("<h1>Noticias</h1><p>Nada que cocinar.</p>"))
 
     @Test

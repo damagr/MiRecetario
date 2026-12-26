@@ -1,6 +1,7 @@
 package com.mirecetario
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,13 +38,17 @@ private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 
 class RecipeViewModel(app: Application) : AndroidViewModel(app) {
-    private val dao = Room.databaseBuilder(app, RecipeDatabase::class.java, "recetas.db").build().recipes()
+    private val dao = Room.databaseBuilder(app, RecipeDatabase::class.java, "recetas.db")
+        .addMigrations(ADD_FOLDER).build().recipes()
 
     /** null mientras se cargan. */
     val recipes = dao.all().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     var screen by mutableStateOf<Screen>(Screen.List)
     var importState by mutableStateOf<ImportState?>(null)
+
+    /** Carpeta elegida en la lista, o null para ver todas. */
+    var folder by mutableStateOf<String?>(null)
 
     /** null si la app está al día. */
     var updateState by mutableStateOf<UpdateState?>(null)
@@ -90,7 +95,7 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
                 importState = ImportState(input, url, "No he encontrado los ingredientes en el texto.")
             "instagram.com" in url -> askForText(
                 url,
-                "Instagram no permite leer publicaciones sin iniciar sesión. Copia el texto de la publicación y pégalo aquí.",
+                "Instagram no permite leer publicaciones sin iniciar sesión. Elige capturas donde se lea la receta, o pega aquí su texto.",
             )
             else -> download(url)
         }
@@ -105,7 +110,8 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
                     // Android bloquea el tráfico http sin cifrar.
                     val doc = Jsoup.connect(url.replace("http://", "https://"))
                         .userAgent(USER_AGENT).timeout(20_000).maxBodySize(0).get()
-                    Result.success(parseHtml(doc, url))
+                    // Dirección final: los enlaces acortados (share.google) redirigen a la receta.
+                    Result.success(parseHtml(doc, doc.location()))
                 } catch (e: IOException) {
                     Result.failure(e)
                 } catch (e: IllegalArgumentException) { // enlace mal escrito
@@ -121,6 +127,32 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 else -> askForText(
                     url, "No he encontrado la receta en la página. Copia el texto de la receta y pégalo aquí.",
+                )
+            }
+        }
+    }
+
+    fun importScreenshots(images: List<Uri>) {
+        val url = importState?.url.orEmpty()
+        val loading = ImportState(url = url, message = "Leyendo las capturas…", loading = true)
+        importState = loading
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    readScreenshots(getApplication(), images)
+                } catch (_: IOException) {
+                    ""
+                }
+            }
+            if (importState != loading) return@launch // cancelado por el usuario
+            val recipe = parseText(text)
+            if (recipe != null) {
+                edit(recipe.copy(url = url))
+            } else {
+                importState = ImportState(
+                    text, url,
+                    if (text.isEmpty()) "No he podido leer texto en las capturas."
+                    else "No distingo los ingredientes. Pon «Ingredientes» y «Preparación» en la línea anterior a cada parte.",
                 )
             }
         }

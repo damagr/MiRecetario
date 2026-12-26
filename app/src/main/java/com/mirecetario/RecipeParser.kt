@@ -23,12 +23,30 @@ private val STARTS_WITH_NUMBER = Regex("""^[\d½¼¾⅓⅔⅛]""")
 private val STEP_NUMBER = Regex("""^\d+\s*(?:[.)]|[ºª](?!\s*C)|[-–]\s)[\s\-–.]*(?=\D)""")
 private const val MAX_HEADING_LENGTH = 80
 
-/** Extrae la receta de una página web, o null si no encuentra ingredientes. */
+/** Por debajo de esta longitud, los pasos pueden ser un aviso del tipo "míralos en la web". */
+private const val MIN_STEPS_LENGTH = 150
+/**
+ * Extrae la receta de una página web, o null si no encuentra ingredientes.
+ *
+ * Muchas webs rellenan mal los datos estructurados (ingredientes sin cantidades, pasos vacíos o de relleno),
+ * así que se leen todas las fuentes y se elige la más completa para cada parte.
+ */
 fun parseHtml(doc: Document, url: String): Recipe? {
-    val recipe = fromJsonLd(doc) ?: fromMicrodata(doc) ?: fromHeadings(doc) ?: return null
-    return recipe.copy(url = url, title = recipe.title.ifBlank { pageTitle(doc) })
+    val sources = listOfNotNull(fromJsonLd(doc), fromMicrodata(doc), fromHeadings(doc))
+    if (sources.isEmpty()) return null
+    return Recipe(
+        url = url,
+        title = sources.firstNotBlank { it.title }.ifBlank { pageTitle(doc) },
+        servings = sources.firstNotBlank { it.servings },
+        // En caso de empate, maxBy se queda con la primera fuente, que es la más fiable.
+        ingredients = sources.maxBy { source ->
+            source.ingredients.lines().count { parseIngredient(it).quantity.isNotEmpty() }
+        }.ingredients,
+        steps = sources.map { it.steps }.let { all -> all.firstOrNull { it.length >= MIN_STEPS_LENGTH } ?: all.maxBy { it.length } },
+    )
 }
 
+private fun List<Recipe>.firstNotBlank(field: (Recipe) -> String) = map(field).firstOrNull { it.isNotBlank() }.orEmpty()
 private fun pageTitle(doc: Document) =
     doc.selectFirst("h1")?.text().orEmpty().ifBlank { doc.title() }
 
@@ -129,7 +147,8 @@ private fun fromHeadings(doc: Document): Recipe? {
         val parent = first.parent()
         if (first.normalName() == "li" && parent?.childrenSize() == 1) parent.parent() else parent
     }
-    val steps = stepBlocks.filter { container in it.parents() }.texts().map { it.replace(STEP_NUMBER, "") }
+    val steps = stepBlocks.filter { if (it.normalName() == "p") it.parent() == container else container in it.parents() }
+        .texts().map { it.replace(STEP_NUMBER, "") }
 
     return recipeOf(
         title = "",
