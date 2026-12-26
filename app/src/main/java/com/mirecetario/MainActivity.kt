@@ -161,8 +161,9 @@ private fun App(vm: RecipeViewModel) {
     when (val screen = vm.screen) {
         Screen.List -> {
             // Una carpeta deja de existir al quedarse sin recetas: entonces se vuelve al inicio.
-            val shelf = vm.shelf?.takeIf { shelf -> recipes.orEmpty().any { it in shelf } }
-            LaunchedEffect(shelf) { vm.shelf = shelf }
+            val open = vm.shelf
+            val shelf = open?.takeIf { shelf -> recipes.orEmpty().any { it in shelf } }
+            LaunchedEffect(shelf) { if (vm.shelf == open) vm.shelf = shelf }
             key(shelf) {
                 ListScreen(
                     recipes,
@@ -171,6 +172,7 @@ private fun App(vm: RecipeViewModel) {
                     onShelf = { vm.shelf = it },
                     vm.updateState,
                     onMove = vm::move,
+                    onRename = vm::renameFolder,
                     onOpen = { vm.screen = Screen.Detail(it) },
                     onAdd = { vm.importState = ImportState() },
                     onUpdate = vm::installUpdate,
@@ -215,6 +217,7 @@ private fun ListScreen(
     onShelf: (Shelf?) -> Unit,
     updateState: UpdateState?,
     onMove: (List<Long>, String) -> Unit,
+    onRename: (String, String) -> Unit,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
     onUpdate: () -> Unit,
@@ -229,6 +232,7 @@ private fun ListScreen(
     /** Recetas marcadas para mover, o null si no se está seleccionando. */
     var selection by rememberSaveable { mutableStateOf<List<Long>?>(null) }
     var pickFolder by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     fun toggle(id: Long) {
         val ids = selection.orEmpty()
         selection = if (id in ids) ids - id else ids + id
@@ -261,6 +265,7 @@ private fun ListScreen(
                     shelf?.title ?: "Mi\nRecetario",
                     if (showFolders) recipes.orEmpty().size else visible.size,
                     onBack = { onShelf(null) }.takeIf { shelf != null },
+                    onRename = { renaming = true }.takeIf { !shelf?.name.isNullOrEmpty() && selection == null },
                     onSelect = { selection = emptyList() }.takeIf { visible.isNotEmpty() && selection == null },
                 )
             }
@@ -303,6 +308,10 @@ private fun ListScreen(
         }
     }
 
+    if (renaming) {
+        val name = shelf?.name.orEmpty()
+        RenameDialog(name, folders, onRename = { renaming = false; onRename(name, it) }, onDismiss = { renaming = false })
+    }
     if (pickFolder) {
         val ids = selection.orEmpty()
         FolderDialog(
@@ -338,7 +347,13 @@ private fun SelectionBar(count: Int, onCancel: () -> Unit, onMove: () -> Unit) {
 }
 
 @Composable
-private fun ListHeader(title: String, count: Int, onBack: (() -> Unit)?, onSelect: (() -> Unit)?) {
+private fun ListHeader(
+    title: String,
+    count: Int,
+    onBack: (() -> Unit)?,
+    onRename: (() -> Unit)?,
+    onSelect: (() -> Unit)?,
+) {
     Box(Modifier.fillMaxWidth().clipToBounds().background(Tomato)) {
         // El huevo del logo, grande y cortado por el borde. En las carpetas baja para no tapar «Seleccionar».
         Image(
@@ -371,12 +386,13 @@ private fun ListHeader(title: String, count: Int, onBack: (() -> Unit)?, onSelec
                 Icon(painterResource(R.drawable.ic_back), "Volver a las carpetas", tint = EggWhite)
             }
         }
-        if (onSelect != null) {
-            TextButton(
-                onSelect,
-                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = EggWhite),
-            ) { Text("Seleccionar") }
+        Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+            if (onRename != null) {
+                IconButton(onRename) { Icon(painterResource(R.drawable.ic_edit), "Cambiar nombre", tint = EggWhite) }
+            }
+            if (onSelect != null) {
+                TextButton(onSelect, colors = ButtonDefaults.textButtonColors(contentColor = EggWhite)) { Text("Seleccionar") }
+            }
         }
     }
 }
@@ -451,6 +467,30 @@ private fun FolderDialog(current: String?, folders: List<String>, onPick: (Strin
             }
         },
         confirmButton = { TextButton({ onPick(newFolder.trim()) }, enabled = newFolder.isNotBlank()) { Text("Crear") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun RenameDialog(current: String, folders: List<String>, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+    var input by rememberSaveable { mutableStateOf(current) }
+    val name = input.trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cambiar nombre") },
+        text = {
+            OutlinedTextField(
+                input, { input = it }, Modifier.fillMaxWidth(),
+                label = { Text("Nombre de la carpeta") },
+                supportingText = if (name != current && name in folders) {
+                    { Text("Ya existe: se juntarán las recetas de las dos.") }
+                } else null,
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton({ onRename(name) }, enabled = name.isNotEmpty() && name != current) { Text("Guardar") }
+        },
         dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
     )
 }

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -182,6 +183,15 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun move(ids: List<Long>, folder: String) {
         viewModelScope.launch { dao.move(ids, folder) }
+    }
+
+    fun renameFolder(from: String, to: String) {
+        viewModelScope.launch {
+            dao.renameFolder(from, to)
+            // La carpeta abierta debe existir ya en la lista; si no, se volvería al inicio.
+            recipes.first { list -> list.orEmpty().none { it.folder == from } }
+            shelf = Shelf(to)
+        }
     }
 
     fun delete(recipe: Recipe) {
