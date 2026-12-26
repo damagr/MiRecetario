@@ -9,6 +9,8 @@ App Android para guardar recetas a partir de un enlace o de un texto pegado, con
 
 GitHub Actions pasa las pruebas y publica el APK firmado en **Releases**. Si la versión no cambia, solo se pasan las pruebas.
 
+La app comprueba al abrirse si hay una release nueva y permite instalarla desde la propia pantalla principal.
+
 ## Compilar en local
 
 ```

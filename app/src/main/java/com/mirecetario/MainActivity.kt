@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -98,7 +100,13 @@ private fun App(vm: RecipeViewModel) {
     val recipes by vm.recipes.collectAsState()
 
     when (val screen = vm.screen) {
-        Screen.List -> ListScreen(recipes, onOpen = { vm.screen = Screen.Detail(it) }, onAdd = { vm.importState = ImportState() })
+        Screen.List -> ListScreen(
+            recipes,
+            vm.updateState,
+            onOpen = { vm.screen = Screen.Detail(it) },
+            onAdd = { vm.importState = ImportState() },
+            onUpdate = vm::installUpdate,
+        )
         is Screen.Detail -> recipes?.find { it.id == screen.id }?.let { recipe ->
             DetailScreen(
                 recipe,
@@ -127,24 +135,46 @@ private fun App(vm: RecipeViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ListScreen(recipes: List<Recipe>?, onOpen: (Long) -> Unit, onAdd: () -> Unit) {
+private fun ListScreen(
+    recipes: List<Recipe>?,
+    updateState: UpdateState?,
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onUpdate: () -> Unit,
+) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("MiRecetario") }) },
         floatingActionButton = { ExtendedFloatingActionButton(onClick = onAdd) { Text("Añadir receta") } },
     ) { padding ->
-        if (recipes?.isEmpty() == true) {
-            Text(
-                "Aún no tienes recetas. Pulsa «Añadir receta» y pega un enlace, o usa Compartir → MiRecetario desde el navegador.",
-                Modifier.padding(padding).padding(24.dp),
-            )
-        }
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
+            if (updateState != null) item { UpdateCard(updateState, onUpdate) }
+            if (recipes?.isEmpty() == true) item {
+                Text(
+                    "Aún no tienes recetas. Pulsa «Añadir receta» y pega un enlace, o usa Compartir → MiRecetario desde el navegador.",
+                    Modifier.padding(24.dp),
+                )
+            }
             items(recipes.orEmpty(), key = { it.id }) { recipe ->
                 ListItem(
                     supportingContent = { Text("${recipe.ingredients.lines().count { it.isNotBlank() }} ingredientes") },
                     modifier = Modifier.clickable { onOpen(recipe.id) },
                 ) { Text(recipe.title) }
                 HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(state: UpdateState, onUpdate: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(16.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (state.failed) "No se ha podido descargar la actualización." else "Versión ${state.update.version} disponible",
+                Modifier.weight(1f).padding(vertical = 16.dp),
+            )
+            TextButton(onUpdate, enabled = !state.downloading) {
+                Text(if (state.downloading) "Descargando…" else if (state.failed) "Reintentar" else "Actualizar")
             }
         }
     }

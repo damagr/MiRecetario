@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import org.jsoup.Jsoup
 import java.io.IOException
 
@@ -29,6 +30,8 @@ data class ImportState(
     val loading: Boolean = false,
 )
 
+data class UpdateState(val update: Update, val downloading: Boolean = false, val failed: Boolean = false)
+
 private val URL = Regex("""https?://\S+""")
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
@@ -41,6 +44,39 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
 
     var screen by mutableStateOf<Screen>(Screen.List)
     var importState by mutableStateOf<ImportState?>(null)
+
+    /** null si la app está al día. */
+    var updateState by mutableStateOf<UpdateState?>(null)
+        private set
+
+    init {
+        viewModelScope.launch {
+            val update = withContext(Dispatchers.IO) {
+                try {
+                    findUpdate()
+                } catch (_: IOException) { // sin conexión: se comprobará la próxima vez
+                    null
+                } catch (_: JSONException) {
+                    null
+                }
+            }
+            updateState = update?.let { UpdateState(it) }
+        }
+    }
+
+    fun installUpdate() {
+        val update = updateState?.update ?: return
+        updateState = UpdateState(update, downloading = true)
+        viewModelScope.launch {
+            try {
+                val apk = withContext(Dispatchers.IO) { downloadApk(getApplication(), update) }
+                updateState = UpdateState(update)
+                installApk(getApplication(), apk)
+            } catch (_: IOException) {
+                updateState = UpdateState(update, failed = true)
+            }
+        }
+    }
 
     fun import(input: String) {
         val url = URL.find(input)?.value ?: importState?.url.orEmpty()

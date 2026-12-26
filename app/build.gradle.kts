@@ -5,7 +5,7 @@ plugins {
 }
 
 // Para publicar una versión nueva basta con subir este número (X.Y.Z) y hacer push a main.
-val appVersion = "1.0.0"
+val appVersion = "1.1.0"
 
 android {
     namespace = "com.mirecetario"
@@ -36,6 +36,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
