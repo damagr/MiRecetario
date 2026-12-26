@@ -30,7 +30,9 @@ private val swatches = listOf(
 )
 
 /** Cada receta conserva siempre su color. */
-fun swatchOf(recipe: Recipe) = swatches[(recipe.id % swatches.size).toInt()]
+fun swatchOf(recipe: Recipe) = swatchOf((recipe.id % swatches.size).toInt())
+
+fun swatchOf(index: Int) = swatches[index % swatches.size]
 
 private val Light = lightColorScheme(
     primary = Tomato,

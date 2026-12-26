@@ -12,41 +12,50 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,10 +78,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,10 +91,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -139,16 +159,24 @@ private fun App(vm: RecipeViewModel) {
     val folders = recipes.orEmpty().map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
 
     when (val screen = vm.screen) {
-        Screen.List -> ListScreen(
-            recipes,
-            folders,
-            vm.folder?.takeIf { it in folders },
-            onFolder = { vm.folder = it },
-            vm.updateState,
-            onOpen = { vm.screen = Screen.Detail(it) },
-            onAdd = { vm.importState = ImportState() },
-            onUpdate = vm::installUpdate,
-        )
+        Screen.List -> {
+            // Una carpeta deja de existir al quedarse sin recetas: entonces se vuelve al inicio.
+            val shelf = vm.shelf?.takeIf { shelf -> recipes.orEmpty().any { it in shelf } }
+            LaunchedEffect(shelf) { vm.shelf = shelf }
+            key(shelf) {
+                ListScreen(
+                    recipes,
+                    folders,
+                    shelf,
+                    onShelf = { vm.shelf = it },
+                    vm.updateState,
+                    onMove = vm::move,
+                    onOpen = { vm.screen = Screen.Detail(it) },
+                    onAdd = { vm.importState = ImportState() },
+                    onUpdate = vm::installUpdate,
+                )
+            }
+        }
         is Screen.Detail -> recipes?.find { it.id == screen.id }?.let { recipe ->
             DetailScreen(
                 recipe,
@@ -183,20 +211,38 @@ private fun App(vm: RecipeViewModel) {
 private fun ListScreen(
     recipes: List<Recipe>?,
     folders: List<String>,
-    folder: String?,
-    onFolder: (String?) -> Unit,
+    shelf: Shelf?,
+    onShelf: (Shelf?) -> Unit,
     updateState: UpdateState?,
+    onMove: (List<Long>, String) -> Unit,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
     onUpdate: () -> Unit,
 ) {
+    // Sin carpetas creadas, el inicio enseña directamente las recetas.
+    val showFolders = shelf == null && folders.isNotEmpty()
+    val visible = if (showFolders) emptyList() else recipes.orEmpty().filter { shelf == null || it in shelf }
     val listState = rememberLazyListState()
     val headerVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     StatusBarIcons(dark = !headerVisible && !isSystemInDarkTheme())
 
+    /** Recetas marcadas para mover, o null si no se está seleccionando. */
+    var selection by rememberSaveable { mutableStateOf<List<Long>?>(null) }
+    var pickFolder by rememberSaveable { mutableStateOf(false) }
+    fun toggle(id: Long) {
+        val ids = selection.orEmpty()
+        selection = if (id in ids) ids - id else ids + id
+    }
+    BackHandler(enabled = shelf != null || selection != null) {
+        if (selection != null) selection = null else onShelf(null)
+    }
+
     Scaffold(
+        bottomBar = {
+            selection?.let { SelectionBar(it.size, onCancel = { selection = null }, onMove = { pickFolder = true }) }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (selection == null) ExtendedFloatingActionButton(
                 text = { Text("Añadir receta") },
                 icon = { Icon(painterResource(R.drawable.ic_add), "Añadir receta") },
                 onClick = onAdd,
@@ -210,20 +256,44 @@ private fun ListScreen(
             state = listState,
             contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 96.dp),
         ) {
-            item { ListHeader(recipes?.size ?: 0) }
+            item {
+                ListHeader(
+                    shelf?.title ?: "Mi\nRecetario",
+                    if (showFolders) recipes.orEmpty().size else visible.size,
+                    onBack = { onShelf(null) }.takeIf { shelf != null },
+                    onSelect = { selection = emptyList() }.takeIf { visible.isNotEmpty() && selection == null },
+                )
+            }
             if (updateState != null) item { UpdateCard(updateState, onUpdate) }
             if (recipes?.isEmpty() == true) item { EmptyList() }
-            if (folders.isNotEmpty()) item {
-                LazyRow(
-                    Modifier.padding(top = 12.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item { FolderChip("Todas", folder == null) { onFolder(null) } }
-                    items(folders) { FolderChip(it, folder == it) { onFolder(it) } }
+            if (showFolders) {
+                val shelves = folders.map { Shelf(it) } +
+                    listOfNotNull(Shelf("").takeIf { none -> recipes.orEmpty().any { it in none } }, Shelf(null))
+                itemsIndexed(shelves.chunked(2)) { row, pair ->
+                    Row(
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        pair.forEachIndexed { column, it ->
+                            FolderTile(
+                                it,
+                                recipes.orEmpty().count { recipe -> recipe in it },
+                                if (it.name.isNullOrEmpty()) null else swatchOf(row * 2 + column),
+                                Modifier.weight(1f).fillMaxHeight(),
+                            ) { onShelf(it) }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
-            items(recipes.orEmpty().filter { folder == null || it.folder == folder }, key = { it.id }) { RecipeCard(it) { onOpen(it.id) } }
+            items(visible, key = { it.id }) {
+                RecipeCard(
+                    it,
+                    selected = selection?.contains(it.id),
+                    onClick = { if (selection == null) onOpen(it.id) else toggle(it.id) },
+                    onLongClick = { toggle(it.id) },
+                )
+            }
         }
         if (!headerVisible) {
             Spacer(
@@ -232,20 +302,60 @@ private fun ListScreen(
             )
         }
     }
+
+    if (pickFolder) {
+        val ids = selection.orEmpty()
+        FolderDialog(
+            // Solo se marca la carpeta actual si es la misma para todas.
+            recipes.orEmpty().filter { it.id in ids }.map { it.folder }.distinct().singleOrNull(),
+            folders,
+            onPick = { pickFolder = false; selection = null; onMove(ids, it) },
+            onDismiss = { pickFolder = false },
+        )
+    }
 }
 
 @Composable
-private fun ListHeader(count: Int) {
+private fun SelectionBar(count: Int, onCancel: () -> Unit, onMove: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onCancel) { Text("Cancelar") }
+            Text(
+                when (count) {
+                    0 -> "Toca las recetas"
+                    1 -> "1 seleccionada"
+                    else -> "$count seleccionadas"
+                },
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+            )
+            Button(onMove, enabled = count > 0) { Text("Mover") }
+        }
+    }
+}
+
+@Composable
+private fun ListHeader(title: String, count: Int, onBack: (() -> Unit)?, onSelect: (() -> Unit)?) {
     Box(Modifier.fillMaxWidth().clipToBounds().background(Tomato)) {
-        // El huevo del logo, grande y cortado por el borde.
+        // El huevo del logo, grande y cortado por el borde. En las carpetas baja para no tapar «Seleccionar».
         Image(
             painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = null,
             Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd, unbounded = true)
-                .offset(x = 115.dp, y = 70.dp).size(320.dp).rotate(14f),
+                .offset(x = 115.dp, y = if (onBack == null) 70.dp else 110.dp).size(320.dp).rotate(14f),
         )
         Column(Modifier.statusBarsPadding().padding(start = 20.dp, top = 72.dp, bottom = 28.dp)) {
-            Text("Mi\nRecetario", color = EggWhite, style = MaterialTheme.typography.displayMedium)
+            Text(
+                title,
+                Modifier.padding(end = if (onBack == null) 20.dp else 116.dp),
+                color = EggWhite,
+                style = MaterialTheme.typography.run { if (title.split(" ", "\n").any { it.length > 10 }) headlineMedium else displayMedium },
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 when (count) {
                     0 -> "Tu cocina, en un sitio"
@@ -255,6 +365,55 @@ private fun ListHeader(count: Int) {
                 Modifier.padding(top = 8.dp),
                 color = EggWhite,
             )
+        }
+        if (onBack != null) {
+            IconButton(onBack, Modifier.statusBarsPadding().padding(8.dp)) {
+                Icon(painterResource(R.drawable.ic_back), "Volver a las carpetas", tint = EggWhite)
+            }
+        }
+        if (onSelect != null) {
+            TextButton(
+                onSelect,
+                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = EggWhite),
+            ) { Text("Seleccionar") }
+        }
+    }
+}
+
+/** Silueta de carpeta: el cuerpo con una pestaña arriba a la izquierda. */
+@Composable
+private fun folderShape(): Shape = with(LocalDensity.current) {
+    val tab = 14.dp.toPx()
+    val corner = CornerRadius(16.dp.toPx())
+    val tabCorner = CornerRadius(10.dp.toPx())
+    remember(tab) {
+        GenericShape { size: Size, _ ->
+            addRoundRect(RoundRect(0f, 0f, size.width * 0.45f, tab * 3, tabCorner, tabCorner))
+            addRoundRect(RoundRect(0f, tab, size.width, size.height, CornerRadius.Zero, corner, corner, corner))
+        }
+    }
+}
+
+/** [swatch] es null en los apartados que no son carpetas del usuario. */
+@Composable
+private fun FolderTile(shelf: Shelf, count: Int, swatch: Swatch?, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick,
+        modifier.heightIn(min = 136.dp),
+        shape = folderShape(),
+        color = swatch?.background ?: MaterialTheme.colorScheme.outlineVariant,
+        contentColor = swatch?.content ?: MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 30.dp, bottom = 14.dp)) {
+            Text(
+                shelf.title,
+                style = MaterialTheme.typography.titleLarge.run { if (shelf.title.split(" ").any { it.length > 10 }) copy(fontSize = 18.sp) else this },
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(count(count, "receta"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -274,7 +433,7 @@ private val SUGGESTED_FOLDERS = listOf("Comidas", "Cenas", "Desayunos", "Postres
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FolderDialog(current: String, folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun FolderDialog(current: String?, folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var newFolder by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -282,7 +441,7 @@ private fun FolderDialog(current: String, folders: List<String>, onPick: (String
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FolderChip("Sin carpeta", current.isEmpty()) { onPick("") }
+                    FolderChip("Sin carpeta", current == "") { onPick("") }
                     (folders + SUGGESTED_FOLDERS).distinct().forEach { FolderChip(it, it == current) { onPick(it) } }
                 }
                 OutlinedTextField(
@@ -307,30 +466,46 @@ private fun EmptyList() {
 
 private fun count(number: Int, noun: String) = if (number == 1) "1 $noun" else "$number ${noun}s"
 
+/** [selected] es null cuando no se está seleccionando. */
 @Composable
-private fun RecipeCard(recipe: Recipe, onClick: () -> Unit) {
+private fun RecipeCard(recipe: Recipe, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
     val swatch = swatchOf(recipe)
     val ingredients = recipe.ingredients.lines().count { it.isNotBlank() }
     val steps = recipe.steps.lines().count { it.isNotBlank() }
+    // Ficha de papel con una franja de color; el color macizo se reserva para las carpetas.
+    val shape = RoundedCornerShape(12.dp)
     Surface(
-        onClick,
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = swatch.background,
-        contentColor = swatch.content,
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp).clip(shape)
+            .combinedClickable(onLongClickLabel = "Seleccionar", onLongClick = onLongClick, onClick = onClick)
+            .semantics { if (selected != null) this.selected = selected },
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(20.dp)) {
-            Text(
-                recipe.title,
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOfNotNull(recipe.folder.takeIf { it.isNotEmpty() }, count(ingredients, "ingrediente"), count(steps, "paso").takeIf { steps > 0 }).joinToString(" · "),
-                Modifier.padding(top = 20.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            Surface(Modifier.width(10.dp).fillMaxHeight(), shape = RectangleShape, color = swatch.background) {}
+            Column(Modifier.weight(1f).padding(16.dp)) {
+                Text(
+                    recipe.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOfNotNull(recipe.folder.takeIf { it.isNotEmpty() }, count(ingredients, "ingrediente"), count(steps, "paso").takeIf { steps > 0 }).joinToString(" · "),
+                    Modifier.padding(top = 8.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (selected != null) {
+                Icon(
+                    painterResource(if (selected) R.drawable.ic_checked else R.drawable.ic_unchecked),
+                    contentDescription = null,
+                    Modifier.padding(end = 16.dp).size(28.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }

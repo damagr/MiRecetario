@@ -33,6 +33,9 @@ interface RecipeDao {
     @Upsert
     suspend fun save(recipe: Recipe)
 
+    @Query("UPDATE Recipe SET folder = :folder WHERE id IN (:ids)")
+    suspend fun move(ids: List<Long>, folder: String)
+
     @Delete
     suspend fun delete(recipe: Recipe)
 }

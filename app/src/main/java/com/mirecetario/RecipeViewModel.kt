@@ -23,6 +23,13 @@ sealed interface Screen {
     data class Edit(val draft: Recipe) : Screen
 }
 
+/** Lo que se abre desde el inicio: una carpeta, las recetas sin carpeta ("") o todas (null). */
+data class Shelf(val name: String?) {
+    val title get() = name?.ifEmpty { "Sin carpeta" } ?: "Todas"
+
+    operator fun contains(recipe: Recipe) = name == null || recipe.folder == name
+}
+
 /** Estado del diálogo de importación. [url] es el enlace del que falta pegar el texto. */
 data class ImportState(
     val input: String = "",
@@ -47,8 +54,8 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf<Screen>(Screen.List)
     var importState by mutableStateOf<ImportState?>(null)
 
-    /** Carpeta elegida en la lista, o null para ver todas. */
-    var folder by mutableStateOf<String?>(null)
+    /** Carpeta abierta, o null en el inicio. */
+    var shelf by mutableStateOf<Shelf?>(null)
 
     /** null si la app está al día. */
     var updateState by mutableStateOf<UpdateState?>(null)
@@ -169,7 +176,12 @@ class RecipeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(recipe: Recipe) {
         viewModelScope.launch { dao.save(recipe) }
+        if (recipe.id == 0L) shelf = null // la receta nueva puede ser de otra carpeta
         screen = if (recipe.id == 0L) Screen.List else Screen.Detail(recipe.id)
+    }
+
+    fun move(ids: List<Long>, folder: String) {
+        viewModelScope.launch { dao.move(ids, folder) }
     }
 
     fun delete(recipe: Recipe) {
