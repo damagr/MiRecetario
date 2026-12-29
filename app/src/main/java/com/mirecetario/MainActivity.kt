@@ -578,8 +578,13 @@ private fun DetailScreen(
     var pickFolder by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showCard by rememberSaveable { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val swatch = swatchOf(recipe)
+    if (showCard) {
+        CardScreen(recipe, onBack = { showCard = false })
+        return
+    }
     BackHandler(onBack = onBack)
     StatusBarIcons(dark = swatch.content == Aubergine)
 
@@ -590,6 +595,7 @@ private fun DetailScreen(
                     Row(Modifier.fillMaxWidth().padding(4.dp)) {
                         ActionIcon(R.drawable.ic_back, "Volver", onBack)
                         Spacer(Modifier.weight(1f))
+                        ActionIcon(R.drawable.ic_card, "Ver en una tarjeta") { showCard = true }
                         if (recipe.url.isNotEmpty()) {
                             ActionIcon(R.drawable.ic_web, "Ver la web original") { uriHandler.openUri(recipe.url) }
                         }
