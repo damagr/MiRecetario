@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,14 +18,19 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +44,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -97,6 +104,14 @@ private fun CardBody(recipe: Recipe, modifier: Modifier) {
     val base = MaterialTheme.typography.bodyLarge
     val accent = MaterialTheme.colorScheme.primary
     val line = MaterialTheme.colorScheme.outline
+    var openStep by remember { mutableStateOf<String?>(null) }
+    openStep?.let { step ->
+        AlertDialog(
+            onDismissRequest = { openStep = null },
+            text = { Text(step, Modifier.verticalScroll(rememberScrollState()), style = base) },
+            confirmButton = { TextButton({ openStep = null }) { Text("Cerrar") } },
+        )
+    }
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
         val height = constraints.maxHeight
@@ -110,9 +125,11 @@ private fun CardBody(recipe: Recipe, modifier: Modifier) {
                     card.blocks.forEach { block ->
                         Box(
                             Modifier.offset { IntOffset(block.x, block.y) }.size(block.width.toDp(), block.height.toDp())
-                                .border(0.5.dp, line).padding(CELL_PADDING),
-                            contentAlignment = Alignment.CenterStart,
-                        ) { Text(block.text, style = card.style) }
+                                .border(0.5.dp, line)
+                                .clickable(enabled = block.step != null, onClickLabel = "Ver el paso completo") { openStep = block.step }
+                                .padding(CELL_PADDING),
+                            contentAlignment = if (block.centered) Alignment.Center else Alignment.CenterStart,
+                        ) { Text(block.text, textAlign = if (block.centered) TextAlign.Center else null, style = card.style) }
                     }
                 }
             }
@@ -125,7 +142,7 @@ private val CELL_PADDING = 5.dp
 /** De mayor a menor: se usa la primera letra con la que cabe todo. */
 private val FONT_SIZES = listOf(18, 17, 16, 15, 14, 13, 12, 11)
 
-private class Block(val x: Int, val y: Int, val width: Int, val height: Int, val text: AnnotatedString)
+private class Block(val x: Int, val y: Int, val width: Int, val height: Int, val text: AnnotatedString, val centered: Boolean = false, val step: String? = null)
 
 private class CardLayout(val height: Int, val style: TextStyle, val blocks: List<Block>)
 
@@ -134,6 +151,12 @@ private class CellText(private val measurer: TextMeasurer, val style: TextStyle,
     fun step(number: Int, text: String) = buildAnnotatedString {
         withStyle(SpanStyle(color = accent, fontFamily = Display)) { append("$number ") }
         append(text)
+    }
+
+    /** La acción y, debajo, su temperatura y su tiempo. */
+    fun action(cell: StepCell) = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(cell.label) }
+        if (cell.detail.isNotEmpty()) withStyle(SpanStyle(color = accent)) { append("\n" + cell.detail) }
     }
 
     fun ingredient(ingredient: Ingredient) = buildAnnotatedString {
@@ -178,7 +201,7 @@ private fun ingredientsWidth(ingredients: List<AnnotatedString>, width: Int, tex
 /** null si no cabe. */
 private fun layoutTable(table: RecipeTable, width: Int, height: Int, text: CellText): CardLayout? {
     val ingredients = table.ingredients.map(text::ingredient)
-    val steps = table.cells.map { text.step(it.number, it.text) }
+    val steps = table.cells.map(text::action)
 
     // Cada columna tiene al menos el ancho de su palabra más larga; el resto se reparte según lo que haya que escribir.
     val first = ingredientsWidth(ingredients, width, text)
@@ -186,7 +209,7 @@ private fun layoutTable(table: RecipeTable, width: Int, height: Int, text: CellT
     val weight = FloatArray(table.columns)
     table.cells.forEachIndexed { i, cell ->
         minimum[cell.column] = maxOf(minimum[cell.column], text.minWidth(steps[i]))
-        weight[cell.column] = maxOf(weight[cell.column], cell.text.length.toFloat() / cell.rowCount / (cell.endColumn - cell.column))
+        weight[cell.column] = maxOf(weight[cell.column], steps[i].length.toFloat() / cell.rowCount / (cell.endColumn - cell.column))
     }
     val spare = width - first - minimum.sum()
     if (spare < 0) return null
@@ -195,7 +218,7 @@ private fun layoutTable(table: RecipeTable, width: Int, height: Int, text: CellT
     for (c in 0 until table.columns) x[c + 1] = x[c] + minimum[c] + (spare * weight[c] / weight.sum()).toInt()
     x[table.columns] = width
 
-    val before = table.before.mapIndexed { i, step -> text.step(i + 1, step) }
+    val before = table.before.map(::AnnotatedString)
     val beforeHeights = before.map { text.height(it, width) }
     val top = beforeHeights.sum()
 
@@ -216,11 +239,11 @@ private fun layoutTable(table: RecipeTable, width: Int, height: Int, text: CellT
     return CardLayout(
         y.last(),
         text.style,
-        before.mapIndexed { i, step -> Block(0, beforeY[i], width, beforeHeights[i], step) } +
+        before.mapIndexed { i, step -> Block(0, beforeY[i], width, beforeHeights[i], step, centered = true) } +
             ingredients.mapIndexed { i, it -> Block(0, y[i], first, rows[i], it) } +
             table.cells.mapIndexed { i, cell ->
                 val end = y[cell.firstRow + cell.rowCount]
-                Block(x[cell.column], y[cell.firstRow], x[cell.endColumn] - x[cell.column], end - y[cell.firstRow], steps[i])
+                Block(x[cell.column], y[cell.firstRow], x[cell.endColumn] - x[cell.column], end - y[cell.firstRow], steps[i], centered = true, step = cell.step)
             },
     )
 }

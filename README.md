@@ -11,7 +11,7 @@ Sin cuentas, sin servidor propio y sin servicios de IA: las recetas se guardan e
 - **Importa desde Compartir.** En el navegador, *Compartir → MiRecetario* basta; no hay que copiar nada. También acepta texto e imágenes de otras apps.
 - **Separa las cantidades.** «200 g de harina», «Patatas: 2 medianas» o «Sal al gusto» se muestran con el ingrediente a un lado y la cantidad al otro.
 - **Deja revisar antes de guardar.** Título, raciones, ingredientes y pasos se pueden corregir al importar y también después.
-- **Cabe en una tarjeta.** Con el móvil en horizontal, una tabla enseña los ingredientes y en qué paso entra cada uno, sin desplazarse. Si no cabe así, pone los ingredientes a un lado y los pasos en columnas.
+- **Cabe en una tarjeta.** Con el móvil en horizontal, una tabla enseña por niveles cada ingrediente, su cantidad y qué se hace con él (picar, mezclar, hornear 30 min). Al tocar una acción se lee el paso completo. Si la receta no se presta, pone los ingredientes a un lado y los pasos en columnas.
 - **Organiza en carpetas.** Se pueden mover varias recetas a la vez, y renombrar o juntar carpetas.
 - **Conserva el enlace original**, para volver a la web desde la receta.
 - **Se actualiza sola, con tu permiso.** Al abrirse avisa si hay una versión nueva y la descarga; Android pide confirmación para instalarla.
@@ -59,6 +59,7 @@ El código está en `app/src/main/java/com/mirecetario/`:
 | --- | --- |
 | `MainActivity.kt` | Pantallas y entrada desde Compartir |
 | `CardScreen.kt` | Receta en una tarjeta horizontal |
+| `CookingActions.kt` | Acciones, tiempos y temperaturas de cada paso |
 | `RecipeTable.kt` | Qué ingredientes lleva cada paso, para la tarjeta |
 | `RecipeViewModel.kt` | Estado de la app e importación |
 | `RecipeParser.kt` | Extracción de recetas de webs y texto |

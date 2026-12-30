@@ -7,25 +7,29 @@ import org.junit.Test
 class RecipeTableTest {
     private fun table(ingredients: String, steps: String) = recipeTable(Recipe(ingredients = ingredients, steps = steps))
 
-    /** Número de paso -> columnas y nombres de los ingredientes que abarca. */
+    /** «acción | detalle | columnas | ingredientes» */
     private fun RecipeTable.summary() = cells.map { cell ->
-        val names = ingredients.subList(cell.firstRow, cell.firstRow + cell.rowCount).map { it.name }
-        Triple(cell.number, cell.column to cell.endColumn, names)
+        val names = ingredients.subList(cell.firstRow, cell.firstRow + cell.rowCount).joinToString { it.name }
+        "${cell.label} | ${cell.detail.replace("\n", ", ")} | ${cell.column}-${cell.endColumn} | $names"
     }
 
     @Test
-    fun vaSumandoIngredientes() {
+    fun resumeLosPasosEnAcciones() {
         val table = table(
             "2 huevos\n115 g de mantequilla\n200 g de azúcar\n1 cucharadita de extracto de vainilla\n80 g de harina",
-            "Precalentar el horno a 170 ºC.\nDerretir la mantequilla.\nMezclar con el azúcar y la vainilla.\n" +
-                "Añadir los huevos.\nIncorporar la harina.\nHornear 30 minutos.",
+            "Engrasar y enharinar un molde con mantequilla.\nPrecalentar el horno a 170 ºC.\n" +
+                "Derretir la mantequilla y mezclar con el azúcar y la vainilla.\n" +
+                "Añadir los huevos y mezclar.\nIncorporar la harina.\nHornear a 170 ºC de 30 a 40 minutos.",
         )!!
-        assertEquals(listOf("Precalentar el horno a 170 ºC."), table.before)
-        assertEquals(5, table.columns)
-        val order = listOf("mantequilla", "azúcar", "extracto de vainilla", "huevos", "harina")
-        assertEquals(order, table.ingredients.map { it.name })
+        assertEquals(listOf("Engrasar y enharinar un molde con mantequilla", "Precalentar el horno a 170 ºC"), table.before)
         assertEquals(
-            listOf(1, 3, 4, 5, 5).mapIndexed { i, rows -> Triple(i + 2, i to i + 1, order.take(rows)) },
+            listOf(
+                "derretir |  | 0-1 | mantequilla",
+                "mezclar |  | 1-2 | mantequilla, azúcar, extracto de vainilla",
+                "mezclar |  | 2-3 | mantequilla, azúcar, extracto de vainilla, huevos",
+                "incorporar |  | 3-4 | mantequilla, azúcar, extracto de vainilla, huevos, harina",
+                "hornear | 170 ºC, 30 a 40 min | 4-5 | mantequilla, azúcar, extracto de vainilla, huevos, harina",
+            ),
             table.summary(),
         )
     }
@@ -38,14 +42,50 @@ class RecipeTableTest {
         )!!
         assertEquals(
             listOf(
-                Triple(1, 0 to 1, listOf("huevos")),
-                Triple(2, 1 to 2, listOf("huevos", "azúcar")),
-                Triple(3, 0 to 2, listOf("harina", "levadura")),
-                Triple(4, 2 to 3, listOf("huevos", "azúcar", "harina", "levadura")),
-                Triple(5, 3 to 4, listOf("huevos", "azúcar", "harina", "levadura")),
+                "batir |  | 0-1 | huevos",
+                "añadir |  | 1-2 | huevos, azúcar",
+                "mezclar |  | 0-2 | harina, levadura",
+                "juntar |  | 2-3 | huevos, azúcar, harina, levadura",
+                "hornear |  | 3-4 | huevos, azúcar, harina, levadura",
             ),
             table.summary(),
         )
+    }
+
+    @Test
+    fun recuperaLoReservado() {
+        val table = table(
+            "500 g de carne\n1 cebolla\n2 tomates\nAceite",
+            "Doramos la carne en el aceite y reservamos.\nPelamos y picamos la cebolla. La pochamos a fuego lento 15 minutos sin remover.\n" +
+                "Cortamos el tomate en dados y lo añadimos.\nAñadimos la carne y cocemos una hora.",
+        )!!
+        assertEquals(
+            listOf(
+                "dorar |  | 0-2 | carne, Aceite",
+                "pelar, picar, pochar | fuego lento, 15 min | 0-1 | cebolla",
+                "cortar | en dados | 1-2 | cebolla, tomates",
+                "cocer | una hora | 2-3 | carne, Aceite, cebolla, tomates",
+            ),
+            table.summary(),
+        )
+    }
+
+    @Test
+    fun reconoceVerbosYNoNombres() {
+        fun verbs(step: String) = actionsOf(step).flatMap { it.verbs }
+        assertEquals(listOf("verter"), verbs("Vierte la mezcla en la olla y no la cubras con la tapa"))
+        assertEquals(listOf("mezclar", "picar", "agregar"), verbs("Mézclalo todo, pique el ajo y agréguelo"))
+        assertEquals(listOf("hervir"), verbs("Lleva el agua a ebullición antes de servir"))
+        assertEquals(emptyList<String>(), verbs("Con agua fría"))
+    }
+
+    @Test
+    fun resumeTiemposYCortes() {
+        fun detail(step: String) = actionsOf(step).single().detail
+        assertEquals("fuego lento\n45 min a una hora", detail("Cocemos a fuego lento entre 45 minutos y una hora"))
+        assertEquals("1 hora y 30 min", detail("Hornear 1 hora y 30 minutos"))
+        assertEquals("en rodajas", detail("Cortar la zanahoria en rodajas"))
+        assertEquals("10 min", detail("Cocinar la zanahoria en rodajas 10 minutos"))
     }
 
     @Test

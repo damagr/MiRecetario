@@ -1,11 +1,20 @@
 package com.mirecetario
 
-import java.text.Normalizer
+/**
+ * Una acción de la tabla: abarca [rowCount] ingredientes y las columnas desde [column] hasta [endColumn] (sin incluirla).
+ * [step] es el paso completo del que sale.
+ */
+data class StepCell(
+    val label: String,
+    val detail: String,
+    val step: String,
+    val column: Int,
+    val endColumn: Int,
+    val firstRow: Int,
+    val rowCount: Int,
+)
 
-/** Un paso de la tabla: abarca [rowCount] ingredientes y las columnas desde [column] hasta [endColumn] (sin incluirla). */
-data class StepCell(val number: Int, val text: String, val column: Int, val endColumn: Int, val firstRow: Int, val rowCount: Int)
-
-/** [before] son los pasos previos a usar ingredientes, como precalentar el horno. */
+/** [before] es lo que se prepara antes de usar los ingredientes, como el horno y el molde. */
 data class RecipeTable(
     val ingredients: List<Ingredient>,
     val before: List<String>,
@@ -13,12 +22,12 @@ data class RecipeTable(
     val columns: Int,
 )
 
-/** Ingredientes que ya van juntos, con los pasos que se les han aplicado. */
-private class Group(val rows: List<Int>, val steps: List<Node>) {
-    val column get() = steps.lastOrNull()?.let { it.column + 1 } ?: 0
+/** Ingredientes que ya van juntos, con las acciones que se les han aplicado. */
+private class Group(val rows: List<Int>, val nodes: List<Node>, val reserved: Boolean) {
+    val column get() = nodes.last().column + 1
 }
 
-private class Node(val number: Int, val text: String, val column: Int, val rows: List<Int>, var endColumn: Int = column + 1)
+private class Node(val action: Action, val step: String, val column: Int, val rows: List<Int>, var endColumn: Int = column + 1)
 
 private val SEPARATELY = Regex("""\b(?:aparte|por separado|en otr[oa]|mientras|por otro lado)\b""")
 private val EVERYTHING = Regex("""\b(?:todo|ambas|ambos|las dos|los dos|junt[ao]s?|juntar|juntamos)\b""")
@@ -32,9 +41,6 @@ private val FILLER = setOf(
 ).map(::stem).toSet()
 
 private fun words(text: String) = plain(text).split(Regex("""[^\p{L}]+""")).filter { it.length >= 3 }.map(::stem)
-
-private fun plain(text: String) =
-    Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(Regex("""\p{Mn}"""), "")
 
 /** Iguala singular y plural: «limones» y «limón», «huevos» y «huevo», «tomates» y «tomate». */
 private fun stem(word: String) = plain(word).removeSuffix("s").let { if (it.length > 4) it.removeSuffix("e") else it }
@@ -50,50 +56,91 @@ private fun mentioned(step: String, names: List<List<String>>): Set<Int> {
         .toSet()
 }
 
+private fun List<Action>.join() = Action(joinToString("") { it.text }, flatMap { it.verbs }, last().sentence)
+
+/** Junta las acciones seguidas que se hacen con los mismos ingredientes: «pelar y picar la cebolla». */
+private fun group(actions: List<Action>, names: List<List<String>>): List<Action> {
+    val result = mutableListOf<Action>()
+    val seen = mutableSetOf<Int>()
+    for (action in actions) {
+        val previous = result.lastOrNull()
+        val uses = mentioned(action.text, names) + if (THE_REST.containsMatchIn(plain(action.text))) names.indices.toSet() else emptySet()
+        val sameSentence = previous?.sentence == action.sentence
+        val joins = previous != null && when {
+            previous.isSetup -> action.verbs.isEmpty() || listOf(previous, action).join().let { sameSentence && action.isSetup && it.isSetup }
+            // «Engrasar y enharinar un molde», «pelar y picar la cebolla»
+            seen.isEmpty() && sameSentence -> true
+            action.isSetup -> false
+            else -> seen.containsAll(uses)
+        }
+        if (joins) {
+            result[result.lastIndex] = listOf(previous!!, action).join()
+        } else {
+            result += action
+            seen.clear()
+        }
+        seen += uses
+    }
+    return result
+}
+
 /**
- * Coloca la receta en una tabla: los ingredientes en filas y los pasos avanzando hacia la derecha, cada uno junto a los
- * ingredientes que ya lleva. Devuelve null si los pasos nombran tan pocos ingredientes que la tabla no aclararía nada.
+ * Coloca la receta en una tabla por niveles: cada ingrediente con su cantidad y, hacia la derecha, qué se hace con él y con
+ * cuáles se va juntando. Devuelve null si los pasos nombran tan pocos ingredientes que la tabla no aclararía nada.
  */
 fun recipeTable(recipe: Recipe): RecipeTable? {
     val ingredients = recipe.ingredients.lines().filter { it.isNotBlank() }.map(::parseIngredient)
-    val steps = recipe.steps.lines().filter { it.isNotBlank() }
     val names = ingredients.map { ingredient -> words(ingredient.name).filter { it !in FILLER } }
+    val actions = recipe.steps.lines().filter { it.isNotBlank() }
+        .flatMap { step -> group(actionsOf(step), names).map { it to step } }
 
     val before = mutableListOf<String>()
     val nodes = mutableListOf<Node>()
     val groups = mutableListOf<Group>() // el último es con el que se está trabajando
-    steps.forEachIndexed { index, step ->
-        val text = plain(step)
+    actions.forEachIndexed { index, (action, step) ->
+        val text = plain(action.text)
         val used = groups.flatMap { it.rows }.toSet()
-        val rows = if (THE_REST.containsMatchIn(text)) ingredients.indices - used else mentioned(step, names)
+        val rows = when {
+            action.isSetup -> emptySet()
+            THE_REST.containsMatchIn(text) -> ingredients.indices - used
+            else -> mentioned(action.text, names)
+        }
         val new = rows.filter { it !in used }
-        if (groups.isEmpty() && new.isEmpty()) {
-            before += step
+        if (action.isSetup || groups.isEmpty() && new.isEmpty()) {
+            before += action.text.trim(' ', ',', '.').removeSuffix(" y")
             return@forEachIndexed
         }
+        val current = groups.lastOrNull()
+        val mentionedGroups = groups.filter { group -> group.rows.any { it in rows } }
+        val onlyNew = new.isNotEmpty() && mentionedGroups.isEmpty()
         val joined = when {
-            index == steps.lastIndex || EVERYTHING.containsMatchIn(text) -> groups.toList()
-            new.isNotEmpty() && new.size == rows.size && SEPARATELY.containsMatchIn(text) -> emptyList()
-            else -> groups.filter { group -> group.rows.any { it in rows } }.ifEmpty { groups.takeLast(1) }
+            index == actions.lastIndex -> groups.toList()
+            onlyNew && (action.isPrep || current?.reserved == true || SEPARATELY.containsMatchIn(text)) -> emptyList()
+            EVERYTHING.containsMatchIn(text) -> groups.filter { !it.reserved || it in mentionedGroups }.ifEmpty { listOfNotNull(current) }
+            action.isPrep && mentionedGroups.isNotEmpty() -> mentionedGroups
+            // Lo que se había preparado aparte se añade a lo que se está cocinando.
+            else -> groups.filter { it in mentionedGroups || it === current && !(it.reserved && mentionedGroups.isNotEmpty()) }
         }
         val column = joined.maxOfOrNull { it.column } ?: 0
-        joined.forEach { it.steps.last().endColumn = column }
-        val node = Node(index + 1, step, column, joined.flatMap { it.rows } + new)
+        joined.forEach { it.nodes.last().endColumn = column }
+        val node = Node(action, step, column, joined.flatMap { it.rows } + new)
         nodes += node
         groups -= joined.toSet()
-        groups += Group(node.rows, joined.flatMap { it.steps } + node)
+        groups += Group(node.rows, joined.flatMap { it.nodes } + node, "reservar" in action.verbs)
     }
 
     val placed = groups.flatMap { it.rows }
     if (placed.isEmpty() || placed.size * 2 < ingredients.size) return null
     val columns = groups.maxOf { it.column }
-    groups.forEach { it.steps.last().endColumn = columns }
-    // Agrupadas así, las filas de cada paso siempre quedan seguidas.
+    groups.forEach { it.nodes.last().endColumn = columns }
+    // Agrupadas así, las filas de cada acción siempre quedan seguidas.
     val order = placed + (ingredients.indices - placed.toSet())
     return RecipeTable(
         order.map { ingredients[it] },
         before,
-        nodes.map { StepCell(it.number, it.text, it.column, it.endColumn, order.indexOf(it.rows.first()), it.rows.size) },
+        nodes.map {
+            StepCell(it.action.label, it.action.detail, it.step, it.column, it.endColumn, order.indexOf(it.rows.first()), it.rows.size)
+        },
         columns,
     )
 }
